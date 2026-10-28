@@ -178,21 +178,37 @@
       <div class="border-t border-zinc-200 bg-white p-4 flex-shrink-0">
         <div class="max-w-3xl mx-auto">
           <div class="flex items-end gap-2 bg-white border border-zinc-200 rounded-2xl p-2 focus-within:border-zinc-400 transition shadow-sm">
-            <input v-model="workdirInput"
-                   placeholder="工作目录（可选）"
-                   class="flex-shrink-0 w-48 px-3 py-2 text-xs bg-zinc-50 rounded-xl focus:outline-none font-mono" />
+            <div class="flex flex-shrink-0 items-center gap-1">
+              <input v-model="workdirInput"
+                     :disabled="busy || choosingDirectory"
+                     :title="workdirInput || '留空使用默认工作目录'"
+                     aria-label="工作目录"
+                     placeholder="工作目录（可选）"
+                     class="w-44 px-3 py-2 text-xs bg-zinc-50 rounded-xl focus:outline-none font-mono disabled:opacity-60" />
+              <button type="button" @click="chooseDirectory"
+                      :disabled="busy || choosingDirectory"
+                      title="打开本机文件夹选择窗口"
+                      class="px-2 py-2 text-xs text-zinc-600 border border-zinc-200 rounded-xl hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">
+                {{ choosingDirectory ? '选择中…' : '选择文件夹' }}
+              </button>
+              <button v-if="choosingDirectory" type="button" @click="cancelDirectorySelection"
+                      class="px-2 py-2 text-xs text-zinc-500 hover:text-zinc-900 whitespace-nowrap">
+                取消选择
+              </button>
+            </div>
             <textarea v-model="taskInput"
                       @keydown.enter.exact.prevent="onSubmit"
-                      :disabled="busy"
+                      :disabled="busy || choosingDirectory"
                       rows="1"
                       placeholder="描述你的任务…  (Enter 发送，Shift+Enter 换行)"
                       class="flex-1 px-2 py-2 text-sm bg-transparent focus:outline-none resize-none max-h-40 scroll-thin"></textarea>
             <button @click="onSubmit"
-                    :disabled="busy || !taskInput.trim()"
+                    :disabled="busy || choosingDirectory || !taskInput.trim()"
                     class="px-4 py-2 bg-zinc-900 text-white rounded-xl text-sm font-medium hover:bg-zinc-700 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed transition">
               {{ busy ? '运行中' : '发送' }}
             </button>
           </div>
+          <div v-if="directoryError" role="alert" class="text-xs text-rose-600 mt-2 px-2">{{ directoryError }}</div>
           <div class="text-[11px] text-zinc-400 text-center mt-2">
             Enter 发送 · Shift+Enter 换行 · 任务流式输出
           </div>
@@ -208,6 +224,8 @@
       setup() {
         const taskInput = ref('');
         const workdirInput = ref('');
+        const choosingDirectory = ref(false);
+        const directoryError = ref('');
         const busy = ref(false);
         const status = ref('idle');
         const workdir = ref('');
@@ -253,8 +271,6 @@
             if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
           });
         }
-
-        // ---- SSE event handler (consumes the backend's reserved UI events) ----
         // ---- SSE 事件处理：消费后端给 UI 的事件流 ----
         function handleEvent(ev) {
           if (ev.type === 'start') {
@@ -300,9 +316,46 @@
           // EventSource auto-reconnects on close; no manual handling needed.
         });
 
+        let directoryController;
+        function cancelDirectorySelection() {
+          directoryController?.abort();
+        }
+
+        async function chooseDirectory() {
+          if (busy.value || choosingDirectory.value) return;
+          choosingDirectory.value = true;
+          directoryError.value = '';
+          const controller = new AbortController();
+          directoryController = controller;
+          const timeout = setTimeout(() => controller.abort('timeout'), 195_000);
+          try {
+            const res = await fetch('/select-directory', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ initialPath: workdirInput.value.trim() }),
+              signal: controller.signal,
+            });
+            const result = await res.json();
+            if (!res.ok) throw new Error(result.error || `选择文件夹失败 (${res.status})`);
+            if (!result.cancelled && typeof result.path === 'string') {
+              workdirInput.value = result.path;
+            }
+          } catch (err) {
+            if (controller.signal.reason === 'timeout') {
+              directoryError.value = '文件夹选择已超时，请重试或手动输入路径。';
+            } else if (!controller.signal.aborted) {
+              directoryError.value = err.message || '选择文件夹失败，请手动输入路径。';
+            }
+          } finally {
+            clearTimeout(timeout);
+            directoryController = undefined;
+            choosingDirectory.value = false;
+          }
+        }
+
         async function onSubmit() {
           const task = taskInput.value.trim();
-          if (!task || busy.value) return;
+          if (!task || busy.value || choosingDirectory.value) return;
           busy.value = true;
           messages.value = [];  // start a fresh run
           status.value = 'idle';
@@ -342,6 +395,7 @@
 
         return {
           taskInput, workdirInput, busy, status, workdir, currentStep,
+          choosingDirectory, directoryError, chooseDirectory, cancelDirectorySelection,
           messages, currentId, history, examples, logEl,
           statusText, statusClass, lastIsDone,
           onSubmit, newChat, loadHistory,

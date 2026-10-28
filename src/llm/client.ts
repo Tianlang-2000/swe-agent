@@ -9,16 +9,12 @@ export interface ChatRequest {
   maxTokens?: number;
 }
 export interface ChatResponse {
-  /** Plain assistant text (may be empty if only tool calls). */
   /** 助手纯文本回复（如果只有 tool calls，可能为空）。 */
   content: string;
-  /** Tool calls the assistant wants to execute. */
   /** 助手希望执行的工具调用列表。 */
   toolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
-  /** Raw finish_reason from the provider (e.g. "stop", "tool_calls", "length"). */
   /** provider 返回的原始 finish_reason（如 "stop"、"tool_calls"、"length"）。 */
   finishReason: string | null;
-  /** Token accounting (provider-dependent; may be 0 if not reported). */
   /** token 用量统计（依赖 provider，不上报时可能为 0）。 */
   usage: { promptTokens: number; completionTokens: number; totalTokens: number };
 }

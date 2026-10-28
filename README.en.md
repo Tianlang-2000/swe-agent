@@ -254,13 +254,18 @@ Set `LLM_PROVIDER=deepseek` or `LLM_PROVIDER=minimax` in `.env` to switch.
 
 | Name | Args | Purpose |
 |---|---|---|
-| `terminal_exec` | `{ command, max_wait_ms? }` | Run a shell command, capture stdout+stderr, kill on timeout |
+| `terminal_exec` | `{ command, max_wait_ms?, stdin?, background?, yield_time_ms? }` | Execute a command; background mode returns a session ID; kill the process tree on timeout |
+| `terminal_session` | `{ session_id, action, input?, close_stdin?, yield_time_ms? }` | Read new output (`read`), send stdin (`write`), or terminate the process tree (`stop`) |
 | `read_file` | `{ path, start_line?, end_line? }` | Read a text file (or a line range) |
 | `write_file` | `{ path, content, create_dirs? }` | Overwrite a file; optionally create parent dirs |
 | `list_dir` | `{ path?, max_depth? }` | List files/dirs (one entry per line, `[D]` / `[F]` prefix) |
 | `search` | `{ pattern, path?, glob?, case_insensitive?, max_results?, context? }` | ripgrep regex search |
 
 All file tools are **path-safe**: any path that escapes the working directory via `..` or an absolute path outside the workdir throws.
+
+Start a development server with `terminal_exec({ command: "npm run dev", background: true })`, then pass its `session_id` to `terminal_session`. Submit answers with `action: "write", input: "yes\n"`; use `close_stdin: true` to send EOF. Reads consume pending output, which is capped by character count while pipes continue draining. Foreground commands automatically receive EOF.
+
+Background sessions have a one-hour default lifetime, configurable with `max_wait_ms`. Start/read waits return within at most 10 seconds without killing the command. Each registry retains up to 16 sessions; exited sessions are removed after the next read or five minutes. Default registries have independent sessions. Call `await registry.dispose()` at application shutdown, or use the tools and `dispose()` returned by `createTerminalTools()` for a custom registry. Sessions use pipes rather than a PTY, so TTY-only applications are unsupported. Cleanup uses `taskkill /T /F` on Windows and process-group signals on Unix; daemons that deliberately escape the process tree are outside its scope.
 
 ---
 

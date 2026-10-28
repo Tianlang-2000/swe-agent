@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { LLMClient } from './llm/client.js';
 import { ToolRegistry } from './tools/registry.js';
-import { terminalExecTool } from './tools/terminal.js';
+import { createTerminalTools } from './tools/terminal.js';
 import { readFileTool, writeFileTool, listDirTool, searchTool } from './tools/file.js';
 import { AgentLoop } from './agent/loop.js';
 
@@ -13,19 +13,21 @@ export { PlanTracker } from './agent/scheduler.js';
 export { updatePlanSchema, planStepSchema } from './agent/scheduler.js';
 export type { PlanStep, PlanStatus, PlanUpdate, PlanSnapshot } from './agent/scheduler.js';
 export { createUpdatePlanTool } from './tools/plan.js';
-export { terminalExecTool } from './tools/terminal.js';
+export { terminalExecTool, terminalSessionTool, createTerminalTools } from './tools/terminal.js';
 export { readFileTool, writeFileTool, listDirTool, searchTool } from './tools/file.js';
 export * from './types.js';
 
-/** Build a default tool registry wired with the four core tools. */
-/** 构造一个默认的工具注册表，预装四个核心工具。 */
-export function buildDefaultRegistry(): ToolRegistry {
-  return new ToolRegistry()
+/** 构造默认工具注册表，每个注册表使用独立的终端会话。 */
+export function buildDefaultRegistry(): ToolRegistry & { dispose: () => Promise<void> } {
+  const { terminalExecTool, terminalSessionTool, dispose } = createTerminalTools();
+  const registry = new ToolRegistry()
     .register(terminalExecTool)
+    .register(terminalSessionTool)
     .register(readFileTool)
     .register(writeFileTool)
     .register(listDirTool)
     .register(searchTool);
+  return Object.assign(registry, { dispose });
 }
 
 /**

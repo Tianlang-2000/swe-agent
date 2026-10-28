@@ -30,8 +30,8 @@ export function loadConfig(): AgentConfig {
     return {
       provider,
       apiKey,
-      baseURL: process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com/v1',
-      model: process.env.DEEPSEEK_MODEL ?? 'deepseek-chat',
+      baseURL: process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',
+      model: process.env.DEEPSEEK_MODEL ?? 'deepseek-flash',
       maxSteps: parseInt(process.env.MAX_STEPS ?? '40', 10),
       toolTimeoutMs: parseInt(process.env.TOOL_TIMEOUT_MS ?? '60000', 10),
       maxOutputChars: parseInt(process.env.MAX_OUTPUT_CHARS ?? '50000', 10),

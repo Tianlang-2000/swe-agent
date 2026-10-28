@@ -252,15 +252,22 @@ src/
 
 ## 工具
 
+Web 页面中，工作目录旁的“选择文件夹”按钮可在本机 Windows 打开系统目录选择窗口，确认后自动填入完整路径；取消会保留原路径。此功能需要在运行后端的电脑上通过 `localhost` 打开页面。其他系统或远程访问时，可直接在输入框中填写后端可访问的工作目录。
+
 | 名称 | 参数 | 作用 |
 |---|---|---|
-| `terminal_exec` | `{ command, max_wait_ms? }` | 跑 shell 命令，捕获 stdout+stderr，超时 kill |
+| `terminal_exec` | `{ command, max_wait_ms?, stdin?, background?, yield_time_ms? }` | 执行命令；后台模式返回会话 ID，超时清理进程树 |
+| `terminal_session` | `{ session_id, action, input?, close_stdin?, yield_time_ms? }` | 读取输出（`read`）、发送输入（`write`）或停止进程树（`stop`） |
 | `read_file` | `{ path, start_line?, end_line? }` | 读文本文件（或一个行范围） |
 | `write_file` | `{ path, content, create_dirs? }` | 覆盖写文件（可选建父目录） |
 | `list_dir` | `{ path?, max_depth? }` | 列文件/目录（每行一条，`[D]`/`[F]` 前缀） |
 | `search` | `{ pattern, path?, glob?, case_insensitive?, max_results?, context? }` | ripgrep 正则搜索 |
 
 **所有 file 工具都做路径校验**：通过 `..` 或 workdir 之外的绝对路径逃逸会直接抛错。
+
+启动开发服务器可调用 `terminal_exec({ command: "npm run dev", background: true })`，再用返回的 `session_id` 调用 `terminal_session`。提交交互回答时使用 `action: "write", input: "yes\n"`；发送 EOF 使用 `close_stdin: true`。每次读取只返回尚未读取的输出，输出按字符数截断并持续排空管道。前台命令会自动关闭标准输入。
+
+后台会话默认最长运行一小时，可用 `max_wait_ms` 调整；启动和读取最多等待 10 秒后返回，不会因此杀掉进程。每个注册表最多保留 16 个会话；已退出会话在下一次读取后移除，或保留五分钟。默认注册表之间的会话独立；应用结束使用 `await registry.dispose()` 清理后台进程，自定义注册表可使用 `createTerminalTools()` 返回的工具及 `dispose()`。会话使用普通管道，支持标准输入输出交互，不支持要求真实 TTY 的全屏应用。Windows 使用 `taskkill /T /F`、Unix 使用进程组信号清理子进程；主动脱离进程树的守护进程不在管理范围内。
 
 ---
 

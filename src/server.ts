@@ -1,20 +1,4 @@
-/**
- * Minimal web UI for the agent: HTTP server + SSE stream.
- *
- *   GET  /         -> public/index.html
- *   GET  /events   -> Server-Sent Events stream of agent progress
- *   POST /run      -> start a task; body: { task, workdir? }
- *
- * Events emitted on /events:
- *   { type: 'start',        task, workdir }
- *   { type: 'assistant',    step, content }
- *   { type: 'tool_call',    step, name, args }
- *   { type: 'tool_result',  step, name, ok, output, durationMs }
- *   { type: 'error',        message }
- *   { type: 'done',         result: { stoppedReason, final, steps, usage } }
- *
- * Only one task runs at a time; new POST /run while busy returns 409.
- */
+
 /**
  * 给 agent 用的极简 web UI：HTTP server + SSE 流。
  *
@@ -41,6 +25,7 @@ import { loadConfig } from './config.js';
 import { LLMClient } from './llm/client.js';
 import { buildDefaultRegistry } from './index.js';
 import { AgentLoop } from './agent/loop.js';
+import { selectDirectory } from './ui/directory-picker.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -70,7 +55,6 @@ type AgentEvent =
       };
     };
 
-// ---------- Job state (single in-flight task) ----------
 // ---------- 任务状态（同一时间只跑一个） ----------
 
 interface Job {
@@ -79,6 +63,7 @@ interface Job {
 }
 
 const job: Job = { clients: new Set(), busy: false };
+let directoryPickerOpen = false;
 
 function broadcast(event: AgentEvent): void {
   const payload = `data: ${JSON.stringify(event)}\n\n`;
@@ -90,8 +75,6 @@ function broadcast(event: AgentEvent): void {
     }
   }
 }
-
-// ---------- Run the agent, broadcasting events ----------
 // ---------- 跑 agent，把事件广播出去 ----------
 
 async function runAgent(task: string, workdir: string | undefined): Promise<void> {
@@ -114,7 +97,6 @@ async function runAgent(task: string, workdir: string | undefined): Promise<void
           content: resp.content,
           toolCallNames: resp.toolCalls.map((c) => c.name),
         });
-        // Emit a tool_call event per call so the UI shows it before the result.
         // 每个 tool call 单独发一个 tool_call 事件，让 UI 在结果出来前先看到调用。
         for (const c of resp.toolCalls) {
           broadcast({
@@ -181,6 +163,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolveBody, rejectBody) => {
     let data = '';
+    req.setEncoding('utf8');
     req.on('data', (chunk) => (data += chunk));
     req.on('end', () => resolveBody(data));
     req.on('error', rejectBody);
@@ -188,6 +171,69 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 const server = createServer(async (req, res) => {
+  // Native dialogs belong to this computer, so allow only local, same-origin UI calls.
+  // Handle this endpoint before the permissive CORS policy used by existing routes.
+  if (req.url === '/select-directory') {
+    const address = req.socket.remoteAddress ?? '';
+    let localOrigin = false;
+    try {
+      const host = new URL(`http://${req.headers.host}`);
+      const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(host.hostname);
+      localOrigin = localHost && (!req.headers.origin || new URL(req.headers.origin).host === host.host);
+    } catch { /* Reject malformed hosts or origins. */ }
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || !localOrigin) {
+      sendJson(res, 403, { error: '请在本机通过 localhost 打开页面后选择文件夹。' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    if (process.platform !== 'win32') {
+      sendJson(res, 501, { error: '系统文件夹选择目前支持本机 Windows；请手动输入工作目录。' });
+      return;
+    }
+    if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+      sendJson(res, 415, { error: 'Content-Type must be application/json' });
+      return;
+    }
+    let initialPath = '';
+    try {
+      const raw = await readBody(req);
+      const body: unknown = JSON.parse(raw || '{}');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid body');
+      const initial = (body as Record<string, unknown>).initialPath;
+      if (initial !== undefined && (typeof initial !== 'string' || initial.length > 32_767 || initial.includes('\0'))) {
+        throw new Error('Invalid initialPath');
+      }
+      initialPath = typeof initial === 'string' ? initial : '';
+    } catch {
+      sendJson(res, 400, { error: '文件夹初始路径无效。' });
+      return;
+    }
+    if (directoryPickerOpen) {
+      sendJson(res, 409, { error: '文件夹选择窗口已打开，请先完成选择或取消。' });
+      return;
+    }
+    directoryPickerOpen = true;
+    const controller = new AbortController();
+    const onClose = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', onClose);
+    try {
+      const path = await selectDirectory(initialPath, controller.signal);
+      if (!res.destroyed) sendJson(res, 200, { path, cancelled: path === null });
+    } catch (err) {
+      if (!res.destroyed) {
+        console.error('Directory picker failed:', err instanceof Error ? err.message : String(err));
+        sendJson(res, 500, { error: '无法打开文件夹选择窗口或等待已超时，请重试或手动输入路径。' });
+      }
+    } finally {
+      res.off('close', onClose);
+      directoryPickerOpen = false;
+    }
+    return;
+  }
   setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);

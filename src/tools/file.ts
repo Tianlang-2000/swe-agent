@@ -1,3 +1,6 @@
+// 太傻逼了，这读文件目录都写死了读一层，还写个递归函数
+
+
 import { readFile, writeFile, mkdir, stat, readdir } from 'node:fs/promises';
 import { dirname, resolve, isAbsolute, relative, sep } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -32,7 +35,6 @@ function truncate(s: string, cap: number): string {
 }
 
 // ---- read_file -----------------------------------------------------------
-// ---- read_file -----------------------------------------------------------
 
 const ReadFileArgs = z.object({
   path: z.string().min(1).describe('File path relative to the working directory (or absolute within it).'),
@@ -51,6 +53,7 @@ export const readFileTool: RegisteredTool = {
   handler: async (args, ctx) => {
     const { path: p, start_line, end_line } = args as z.infer<typeof ReadFileArgs>;
     const abs = safePath(p, ctx.workdir);
+    // 真正动作
     const text = await readFile(abs, 'utf8');
     const lines = text.split(/\r?\n/);
     const start = start_line ?? 0;
@@ -99,7 +102,6 @@ export const writeFileTool: RegisteredTool = {
 };
 
 // ---- list_dir ------------------------------------------------------------
-// ---- list_dir ------------------------------------------------------------
 
 const ListDirArgs = z.object({
   path: z.string().optional().describe('Directory path; default = working directory.'),
@@ -120,6 +122,7 @@ export const listDirTool: RegisteredTool = {
     const depth = max_depth ?? 1;
     const out: string[] = [];
     async function walk(dir: string, current: number) {
+      // 核心动作
       const entries = await readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
         const full = `${dir}${sep}${entry.name}`;
@@ -137,7 +140,6 @@ export const listDirTool: RegisteredTool = {
 };
 
 // ---- search (ripgrep) ----------------------------------------------------
-// ---- search (ripgrep) ----------------------------------------------------
 
 const SearchArgs = z.object({
   pattern: z.string().min(1).describe('Regex pattern to search for. Anchored per line.'),
@@ -148,11 +150,7 @@ const SearchArgs = z.object({
   context: z.number().int().nonnegative().max(20).optional().describe('Lines of context around each match; default 0.'),
 });
 
-/**
- * ripgrep ships as a platform-specific binary via @vscode/ripgrep. We shell out
- * to it because linking its native API in pure JS is more work than it's worth
- * for a minimal agent. The package exports the resolved binary path as `rgPath`.
- */
+
 /**
  * ripgrep 通过 @vscode/ripgrep 以平台相关的二进制形式提供。我们直接 shell out 调用，
  * 因为用纯 JS 链接它的 native API 对一个 minimal agent 来说成本太高。
