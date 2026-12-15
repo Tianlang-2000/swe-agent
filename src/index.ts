@@ -2,7 +2,7 @@ import { loadConfig } from './config.js';
 import { LLMClient } from './llm/client.js';
 import { ToolRegistry } from './tools/registry.js';
 import { createTerminalTools } from './tools/terminal.js';
-import { readFileTool, writeFileTool, listDirTool, searchTool } from './tools/file.js';
+import { readFileTool, writeFileTool, editFileTool, listDirTool, searchTool } from './tools/file.js';
 import { AgentLoop } from './agent/loop.js';
 
 export { loadConfig } from './config.js';
@@ -14,7 +14,7 @@ export { updatePlanSchema, planStepSchema } from './agent/scheduler.js';
 export type { PlanStep, PlanStatus, PlanUpdate, PlanSnapshot } from './agent/scheduler.js';
 export { createUpdatePlanTool } from './tools/plan.js';
 export { terminalExecTool, terminalSessionTool, createTerminalTools } from './tools/terminal.js';
-export { readFileTool, writeFileTool, listDirTool, searchTool } from './tools/file.js';
+export { readFileTool, writeFileTool, editFileTool, listDirTool, searchTool } from './tools/file.js';
 export * from './types.js';
 
 /** 构造默认工具注册表，每个注册表使用独立的终端会话。 */
@@ -25,6 +25,7 @@ export function buildDefaultRegistry(): ToolRegistry & { dispose: () => Promise<
     .register(terminalSessionTool)
     .register(readFileTool)
     .register(writeFileTool)
+    .register(editFileTool)
     .register(listDirTool)
     .register(searchTool);
   return Object.assign(registry, { dispose });

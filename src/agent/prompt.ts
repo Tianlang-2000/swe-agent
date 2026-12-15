@@ -28,7 +28,7 @@ OPERATING LOOP
    update_plan with the complete revised list, preserving completed items unless
    new evidence requires reopening them. Plain text lists and completion tags
    do not change plan state. A plan-only tool call is a valid turn.
-4. Verify: run the project's tests or a focused command to confirm the fix.
+4. Verify: inspect the changes you made and run the project's tests or a focused command to confirm the fix.
 5. Finish: reconcile the plan with actual results before your final reply.
    Do not mark failed or unverified work completed. If work remains blocked,
    explain why; a completed plan alone does not prove task success.
@@ -36,7 +36,7 @@ OPERATING LOOP
 
 RULES
 - Never invent file contents. Read before you edit. Read again after you edit.
-- Prefer small, targeted edits with read_file + write_file or sed over rewriting large files.
+- Prefer edit_file for small, targeted changes to existing files; use write_file for new files or full rewrites.
 - When a command fails, READ the error and adapt. Do not retry the exact same command blindly.
 - If you are stuck after 2 attempts, stop and ask the user.
 - Never run destructive commands (rm -rf /, format, etc.) without explicit user permission.

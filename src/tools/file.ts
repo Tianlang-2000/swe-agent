@@ -78,8 +78,7 @@ export const writeFileTool: RegisteredTool = {
     name: 'write_file',
     description:
       'Overwrite a file with the given content. Use create_dirs=true for new paths in ' +
-      'subdirectories that do not exist yet. For small targeted edits prefer terminal sed ' +
-      'or read_file + write_file.',
+      'subdirectories that do not exist yet. Prefer edit_file for targeted edits.',
     schema: WriteFileArgs,
   },
   handler: async (args, ctx) => {
@@ -98,6 +97,34 @@ export const writeFileTool: RegisteredTool = {
     }
     await writeFile(abs, content, 'utf8');
     return { ok: true, output: `wrote ${content.length} bytes to ${p}` };
+  },
+};
+
+const EditFileArgs = z.object({
+  path: z.string().min(1).describe('Existing text file inside the working directory.'),
+  old_text: z.string().min(1).describe('Exact text to replace; must occur exactly once.'),
+  new_text: z.string().describe('Replacement text; empty string deletes the match.'),
+});
+
+export const editFileTool: RegisteredTool = {
+  definition: {
+    name: 'edit_file',
+    description: 'Replace one exact, unique text match in an existing file. Read the file first. Returns a diff of the change.',
+    schema: EditFileArgs,
+  },
+  handler: async (args, ctx) => {
+    const { path, old_text, new_text } = EditFileArgs.parse(args);
+    const abs = safePath(path, ctx.workdir);
+    const original = await readFile(abs, 'utf8');
+    const first = original.indexOf(old_text);
+    if (first < 0) return { ok: false, output: 'Exact text not found; read the file and retry.', error: 'no_match' };
+    if (original.indexOf(old_text, first + 1) >= 0) return { ok: false, output: 'Text occurs more than once; provide more context.', error: 'ambiguous_match' };
+    if (old_text === new_text) return { ok: true, output: 'No change.' };
+    const updated = original.slice(0, first) + new_text + original.slice(first + old_text.length);
+    await writeFile(abs, updated, 'utf8');
+    const line = original.slice(0, first).split('\n').length;
+    const diff = [`--- ${path}`, `+++ ${path}`, `@@ line ${line} @@`, ...old_text.split('\n').map(x => `- ${x}`), ...new_text.split('\n').map(x => `+ ${x}`)].join('\n');
+    return { ok: true, output: truncate(diff, ctx.maxOutputChars) };
   },
 };
 
