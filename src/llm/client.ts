@@ -2,6 +2,26 @@ import OpenAI from 'openai';
 import type { AgentConfig } from '../config.js';
 import type { ChatMessage, OpenAITool } from '../types.js';
 
+export const CONTEXT_LIMIT = 1_000_000;
+export const CONTEXT_HINT = '上下文超过 100 万 token 或当前模型的限制，请开启新会话。';
+
+export function isContextError(err: unknown): boolean {
+  const detail = err as { code?: string; message?: string; error?: { code?: string } };
+  const text = [detail?.code, detail?.error?.code, detail?.message ?? String(err)].join(' ');
+  return text.includes(CONTEXT_HINT) || /context_length_exceeded|maximum context length|context (window|length).{0,50}(exceed|limit|too long)|too many (input )?tokens|input.{0,15}too long|prompt.{0,15}too long|exceed.{0,40}(context|token limit)|上下文.{0,10}(超|限制)/i.test(text);
+}
+
+// Count this request, never the sum of usage across previous model calls.
+// o200k is an estimate for compatible providers with their own tokenizers.
+export async function checkContext(body: unknown, limit = CONTEXT_LIMIT): Promise<void> {
+  const text = JSON.stringify(body);
+  if (Buffer.byteLength(text) <= limit) return;
+  const { isWithinTokenLimit } = await import('gpt-tokenizer/encoding/o200k_base');
+  if (isWithinTokenLimit(text, limit, { disallowedSpecial: new Set() }) === false) {
+    throw new Error(CONTEXT_HINT);
+  }
+}
+
 export interface ChatRequest {
   system: string;
   messages: ChatMessage[];
@@ -61,6 +81,7 @@ export class LLMClient {
       (body as unknown as Record<string, unknown>).max_tokens = req.maxTokens;
     }
 
+    await checkContext(body);
     const resp = await this.client.chat.completions.create(body, { signal: req.signal });
     const choice = resp.choices[0];
     const message = choice?.message;

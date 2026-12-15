@@ -1,5 +1,5 @@
 import type { AgentConfig } from '../config.js';
-import type { LLMClient, ChatResponse } from '../llm/client.js';
+import { CONTEXT_HINT, CONTEXT_LIMIT, isContextError, type LLMClient, type ChatResponse } from '../llm/client.js';
 import { ToolRegistry } from '../tools/registry.js';
 import { createUpdatePlanTool } from '../tools/plan.js';
 import { ToolRunner } from '../executor/runner.js';
@@ -74,11 +74,12 @@ export class AgentLoop {
           messages: this.history,
           tools: registry.toOpenAITools(),
         });
+        if (resp.usage.promptTokens > CONTEXT_LIMIT) throw new Error(CONTEXT_HINT);
       } catch (err) {
         if (this.opts.signal?.aborted) return cancelled(step - 1);
         const message = err instanceof Error ? err.message : String(err);
         return {
-          final: `LLM call failed: ${message}`,
+          final: isContextError(err) ? CONTEXT_HINT : `LLM call failed: ${message}`,
           steps: step - 1,
           history: this.history,
           stoppedReason: 'error',
