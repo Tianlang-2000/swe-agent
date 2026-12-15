@@ -35,6 +35,7 @@ export interface ToolContext {
   workdir: string;
   timeoutMs: number;
   maxOutputChars: number;
+  signal?: AbortSignal;
 }
 
 export interface ToolResult {

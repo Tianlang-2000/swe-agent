@@ -9,6 +9,7 @@ import type { PlanSnapshot } from './scheduler.js';
 import { buildSystemPrompt, emptyHistory, userTurn, assistantTurn, toolResult } from './prompt.js';
 
 export interface AgentOptions {
+  signal?: AbortSignal;
   config: AgentConfig;
   client: LLMClient;
   registry: ToolRegistry;
@@ -22,7 +23,7 @@ export interface AgentRunResult {
   final: string;
   steps: number;
   history: ChatMessage[];
-  stoppedReason: 'finished' | 'max_steps' | 'error';
+  stoppedReason: 'finished' | 'max_steps' | 'error' | 'cancelled';
   totalUsage: { promptTokens: number; completionTokens: number; totalTokens: number };
   plan: PlanSnapshot;
 }
@@ -54,19 +55,27 @@ export class AgentLoop {
       workdir: cfg.workdir,
       timeoutMs: cfg.toolTimeoutMs,
       maxOutputChars: cfg.maxOutputChars,
+      signal: this.opts.signal,
     });
 
+    const cancelled = (steps: number): AgentRunResult => ({
+      final: 'Task cancelled.', steps, history: this.history, stoppedReason: 'cancelled',
+      totalUsage: this.totalUsage, plan: this.plan.getSnapshot(),
+    });
     for (let step = 1; step <= cfg.maxSteps; step++) {
+      if (this.opts.signal?.aborted) return cancelled(step - 1);
       const system = this.buildSystemWithPlan(registry);
 
       let resp: ChatResponse;
       try {
         resp = await client.chat({
           system,
+          signal: this.opts.signal,
           messages: this.history,
           tools: registry.toOpenAITools(),
         });
       } catch (err) {
+        if (this.opts.signal?.aborted) return cancelled(step - 1);
         const message = err instanceof Error ? err.message : String(err);
         return {
           final: `LLM call failed: ${message}`,
@@ -78,6 +87,7 @@ export class AgentLoop {
         };
       }
 
+      if (this.opts.signal?.aborted) return cancelled(step - 1);
       this.totalUsage.promptTokens += resp.usage.promptTokens;
       this.totalUsage.completionTokens += resp.usage.completionTokens;
       this.totalUsage.totalTokens += resp.usage.totalTokens;
@@ -89,7 +99,7 @@ export class AgentLoop {
       // assistant 消息把它们带上，这样后续的 tool 消息才能引用这些 id。
       this.history.push(assistantTurn(resp.content, calls.length > 0 ? calls : undefined));
 
-      onAssistantTurn?.(resp);
+      onAssistantTurn?.({ ...resp, toolCalls: calls });
       // 没有 tool calls → 模型认为任务结束。直接返回它的最终消息。
       if (calls.length === 0) {
         return {
@@ -103,11 +113,19 @@ export class AgentLoop {
       }
 
       // 串行执行每个 tool call，把结果追加到 history。
-      const runs = await toolRunner.runAll(calls);
-      for (const { call, result, durationMs } of runs) {
+      const runs = [];
+      for (const call of calls) {
+        if (this.opts.signal?.aborted) break;
+        const { result, durationMs } = await toolRunner.run(call);
+        runs.push({ call, result });
         const body = result.ok ? result.output : `${result.error ?? 'error'}: ${result.output}`;
         this.history.push(toolResult(call.id, body, result.ok));
         onToolResult?.(call, body, result.ok, durationMs);
+      }
+      if (this.opts.signal?.aborted) {
+        const cleanupFailure = runs.find(({ result }) => result.output.includes('[process tree cleanup failed:'));
+        if (cleanupFailure) return { ...cancelled(step), final: `Task cancelled, but process cleanup failed: ${cleanupFailure.result.output}` };
+        return cancelled(step);
       }
     }
 

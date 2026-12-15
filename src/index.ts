@@ -48,5 +48,6 @@ export async function runTask(userTask: string, overrides?: { workdir?: string; 
   const registry = buildDefaultRegistry();
   const agent = new AgentLoop({ config: cfg, client, registry });
 
-  return agent.run(userTask);
+  try { return await agent.run(userTask); }
+  finally { await registry.dispose(); }
 }

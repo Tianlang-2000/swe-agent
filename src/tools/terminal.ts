@@ -167,7 +167,7 @@ class TerminalSession {
 }
 
 /** A separate tool pair per registry keeps session IDs out of unrelated tasks. */
-export function createTerminalTools(): { terminalExecTool: RegisteredTool; terminalSessionTool: RegisteredTool; dispose: () => Promise<void> } {
+export function createTerminalTools(): { terminalStates: () => { id: string; status: string }[]; terminalExecTool: RegisteredTool; terminalSessionTool: RegisteredTool; dispose: () => Promise<void> } {
   const sessions = new Map<string, TerminalSession>();
   const expiry = new Map<string, ReturnType<typeof setTimeout>>();
   const remove = (id: string) => {
@@ -176,6 +176,7 @@ export function createTerminalTools(): { terminalExecTool: RegisteredTool; termi
     expiry.delete(id);
   };
   return {
+    terminalStates: () => Array.from(sessions.values(), s => ({ id: s.id, status: s.finished ? 'exited' : 'running' })),
     terminalExecTool: {
       definition: {
         name: 'terminal_exec',
@@ -197,6 +198,9 @@ export function createTerminalTools(): { terminalExecTool: RegisteredTool; termi
             expiry.set(session.id, timer);
           });
         }
+        const abort = () => { void session.stop('cancelled'); };
+        ctx.signal?.addEventListener('abort', abort, { once: true });
+        if (ctx.signal?.aborted) abort();
         try {
           if (parsed.stdin !== undefined) await session.write(parsed.stdin, !parsed.background);
           else if (!parsed.background) session.child.stdin.end();
@@ -207,6 +211,8 @@ export function createTerminalTools(): { terminalExecTool: RegisteredTool; termi
           await session.stop();
           remove(session.id);
           throw err;
+        } finally {
+          ctx.signal?.removeEventListener('abort', abort);
         }
       },
     },

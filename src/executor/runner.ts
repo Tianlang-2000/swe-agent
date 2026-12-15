@@ -19,6 +19,7 @@ export class ToolRunner {
     // 串行执行能让 history 保持确定可复现。
     const out: Array<{ call: ToolCall; result: ToolResult; durationMs: number }> = [];
     for (const call of calls) {
+      if (this.ctx.signal?.aborted) break;
       const { result, durationMs } = await this.run(call);
       out.push({ call, result, durationMs });
     }

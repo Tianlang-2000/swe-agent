@@ -7,6 +7,7 @@ export interface ChatRequest {
   messages: ChatMessage[];
   tools?: OpenAITool[];
   maxTokens?: number;
+  signal?: AbortSignal;
 }
 export interface ChatResponse {
   /** 助手纯文本回复（如果只有 tool calls，可能为空）。 */
@@ -60,7 +61,7 @@ export class LLMClient {
       (body as unknown as Record<string, unknown>).max_tokens = req.maxTokens;
     }
 
-    const resp = await this.client.chat.completions.create(body);
+    const resp = await this.client.chat.completions.create(body, { signal: req.signal });
     const choice = resp.choices[0];
     const message = choice?.message;
     const content = message?.content ?? '';
