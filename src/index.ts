@@ -18,8 +18,8 @@ export { readFileTool, writeFileTool, editFileTool, listDirTool, searchTool } fr
 export * from './types.js';
 
 /** 构造默认工具注册表，每个注册表使用独立的终端会话。 */
-export function buildDefaultRegistry(): ToolRegistry & { dispose: () => Promise<void> } {
-  const { terminalExecTool, terminalSessionTool, dispose } = createTerminalTools();
+export function buildDefaultRegistry(): ToolRegistry & Pick<ReturnType<typeof createTerminalTools>, 'dispose' | 'terminalStates'> {
+  const { terminalExecTool, terminalSessionTool, terminalStates, dispose } = createTerminalTools();
   const registry = new ToolRegistry()
     .register(terminalExecTool)
     .register(terminalSessionTool)
@@ -28,7 +28,7 @@ export function buildDefaultRegistry(): ToolRegistry & { dispose: () => Promise<
     .register(editFileTool)
     .register(listDirTool)
     .register(searchTool);
-  return Object.assign(registry, { dispose });
+  return Object.assign(registry, { terminalStates, dispose });
 }
 
 /**
