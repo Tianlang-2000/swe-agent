@@ -28,13 +28,14 @@
     textarea { field-sizing: content; }
   </style>
 </head>
-<body class="h-screen overflow-hidden bg-zinc-50 text-zinc-900 antialiased">
-  <div id="app" class="flex h-full">
+<body class="h-screen overflow-hidden bg-zinc-50 text-zinc-900 antialised">
+  <div id="app" class="h-full flex">
 
-    <!-- ========== Sidebar: history (reserved) ========== -->
+    <!-- ========== Sidebar: history ========== -->
     <aside class="w-72 border-r border-zinc-200 bg-white flex flex-col flex-shrink-0">
       <div class="p-4 flex items-center justify-between">
         <div class="flex items-center gap-2">
+          /* 头像部分暂时在用代码而不是真实图片标签 */
           <div class="w-8 h-8 rounded-xl bg-zinc-900 flex items-center justify-center text-white text-sm font-semibold">s</div>
           <span class="font-semibold tracking-tight">swe-agent</span>
         </div>
@@ -47,19 +48,18 @@
 
       <div class="flex-1 overflow-y-auto px-2 scroll-thin">
         <div class="text-[11px] text-zinc-400 px-3 py-2 uppercase tracking-wider font-medium">历史</div>
-        <div v-for="h in history" :key="h.id"
+        <button v-if="historyError" @click="refreshHistory()" class="text-xs text-red-600 px-3 py-2">历史加载失败，点击重试</button>
+        <div v-for="h in history" :title="h.title" :key="h.id"
              @click="loadHistory(h)"
              :class="currentId === h.id ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-700 hover:bg-zinc-50'"
              class="px-3 py-2 rounded-xl cursor-pointer text-sm truncate transition mb-1 flex items-center gap-2">
           <span class="text-zinc-400 text-xs">💬</span>
           <span class="truncate">{{ h.title }}</span>
         </div>
-        <div v-if="history.length === 0" class="text-xs text-zinc-400 px-3 py-4 text-center">
+        <div v-if="!historyError && history.length === 0" class="text-xs text-zinc-400 px-3 py-4 text-center">
           暂无历史
         </div>
-        <div class="text-[10px] text-zinc-300 px-3 py-3 italic">
-          * 历史记录为前端占位，后端暂未持久化
-        </div>
+        <div class="text-[10px] text-zinc-400 px-3 py-3">记录保存在本机，可能包含任务和工具输出。</div>
       </div>
 
       <div class="p-3 border-t border-zinc-200 text-xs text-zinc-500 flex items-center justify-between">
@@ -180,13 +180,13 @@
           <div class="flex items-end gap-2 bg-white border border-zinc-200 rounded-2xl p-2 focus-within:border-zinc-400 transition shadow-sm">
             <div class="flex flex-shrink-0 items-center gap-1">
               <input v-model="workdirInput"
-                     :disabled="busy || choosingDirectory"
+                     :disabled="busy || choosingDirectory || !!currentId"
                      :title="workdirInput || '留空使用默认工作目录'"
                      aria-label="工作目录"
                      placeholder="工作目录（可选）"
                      class="w-44 px-3 py-2 text-xs bg-zinc-50 rounded-xl focus:outline-none font-mono disabled:opacity-60" />
               <button type="button" @click="chooseDirectory"
-                      :disabled="busy || choosingDirectory"
+                      :disabled="busy || choosingDirectory || !!currentId"
                       title="打开本机文件夹选择窗口"
                       class="px-2 py-2 text-xs text-zinc-600 border border-zinc-200 rounded-xl hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap">
                 {{ choosingDirectory ? '选择中…' : '选择文件夹' }}
@@ -200,14 +200,16 @@
                       @keydown.enter.exact.prevent="onSubmit"
                       :disabled="busy || choosingDirectory"
                       rows="1"
-                      placeholder="描述你的任务…  (Enter 发送，Shift+Enter 换行)"
+                      :placeholder="currentId ? '继续当前会话…' : '描述你的任务…'"
                       class="flex-1 px-2 py-2 text-sm bg-transparent focus:outline-none resize-none max-h-40 scroll-thin"></textarea>
+            <button v-if="busy" type="button" @click="stopTask" class="px-4 py-2 bg-red-700 text-white rounded-xl text-sm">停止</button>
             <button @click="onSubmit"
                     :disabled="busy || choosingDirectory || !taskInput.trim()"
                     class="px-4 py-2 bg-zinc-900 text-white rounded-xl text-sm font-medium hover:bg-zinc-700 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed transition">
               {{ busy ? '运行中' : '发送' }}
             </button>
           </div>
+          <div class="text-xs text-amber-700 mt-2">Agent 可执行命令并修改本机文件，请仅在信任的目录中运行。</div>
           <div v-if="directoryError" role="alert" class="text-xs text-rose-600 mt-2 px-2">{{ directoryError }}</div>
           <div class="text-[11px] text-zinc-400 text-center mt-2">
             Enter 发送 · Shift+Enter 换行 · 任务流式输出
@@ -231,7 +233,7 @@
         const workdir = ref('');
         const currentStep = ref('');
         const messages = ref([]);
-        const currentId = ref(1);
+        const currentId = ref(null);
         const logEl = ref(null);
 
         const examples = [
@@ -240,19 +242,25 @@
           '重构 auth 模块',
         ];
 
-        // Mock history: backend does not persist yet, this is reserved for the layout.
-        // 后端暂未持久化，这里是占位数据。
-        const history = ref([
-          { id: 1, title: '修一下 login 报错' },
-          { id: 2, title: '添加 README 文档' },
-          { id: 3, title: '重构 auth 模块' },
-        ]);
-
+        const history = ref([]);
+        const historyError = ref(false);
+        const selectionKey = 'swe-agent.lastHistoryId';
+        let selectionVersion = 0;
+        function selectHistory(id) {
+          selectionVersion++;
+          currentId.value = id;
+          try {
+            if (id) localStorage.setItem(selectionKey, id);
+            else localStorage.removeItem(selectionKey);
+          } catch { /* Browser storage is optional. */ }
+        }
         const statusText = computed(() => ({
+          cancelled: '已取消',
           idle: '空闲', running: '运行中', done: '已完成', error: '出错',
         })[status.value] || status.value);
 
         const statusClass = computed(() => ({
+          cancelled: 'bg-zinc-400',
           idle: 'bg-zinc-300',
           running: 'bg-amber-400 animate-pulse',
           done: 'bg-emerald-400',
@@ -272,10 +280,19 @@
           });
         }
         // ---- SSE 事件处理：消费后端给 UI 的事件流 ----
-        function handleEvent(ev) {
+        function handleEvent(ev, replay = false) {
           if (ev.type === 'start') {
+            if (!replay) {
+              if (currentId.value !== ev.historyId) messages.value = [];
+              selectHistory(ev.historyId);
+              currentStep.value = '';
+            }
+            if (!replay) refreshHistory();
             status.value = 'running';
             workdir.value = ev.workdir;
+            workdirInput.value = ev.workdir;
+            currentStep.value = '';
+            busy.value = !replay;
             pushMsg({ type: 'user', text: ev.task });
           } else if (ev.type === 'assistant') {
             currentStep.value = `step ${ev.step}`;
@@ -292,23 +309,77 @@
             });
           } else if (ev.type === 'error') {
             status.value = 'error';
+            busy.value = false;
             pushMsg({ type: 'tool_result', name: 'ERROR', ok: false, output: ev.message, durationMs: 0 });
+            if (!replay) refreshHistory();
           } else if (ev.type === 'done') {
             const r = ev.result;
             const success = r.stoppedReason === 'finished';
-            status.value = success ? 'done' : 'error';
+            status.value = r.stoppedReason === 'cancelled' ? 'cancelled' : success ? 'done' : 'error';
             currentStep.value = '';
             pushMsg({
               type: 'done', success,
               steps: r.steps, usage: r.usage, final: r.final,
             });
             busy.value = false;
+            if (!replay) refreshHistory();
+          }
+        }
+
+        let listVersion = 0;
+        async function refreshHistory() {
+          const version = ++listVersion;
+          try {
+            const res = await fetch('/history', { cache: 'no-store' });
+            if (!res.ok) throw new Error();
+            const items = await res.json();
+            if (version !== listVersion) return;
+            history.value = items;
+            historyError.value = false;
+          } catch {
+            if (version === listVersion) historyError.value = true;
+          }
+        }
+
+        function replayHistory(id, events, running) {
+          selectHistory(id);
+          messages.value = [];
+          currentStep.value = '';
+          status.value = 'idle';
+          busy.value = running;
+          if (!events.some(e => e.type === 'start')) {
+            const created = events.find(e => e.type === 'created');
+            if (created) handleEvent({ ...created, type: 'start' }, true);
+          }
+          for (const event of events) handleEvent(event, true);
+          if (['done', 'error'].includes(events.at(-1)?.type)) return;
+          busy.value = running;
+          if (running) status.value = 'running';
+          else {
+            status.value = 'error';
+            pushMsg({ type: 'tool_result', name: 'HISTORY', ok: false, output: '任务已中断，仅显示已保存的记录。', durationMs: 0 });
           }
         }
 
         let es;
         onMounted(() => {
+          refreshHistory();
+          try {
+            const id = localStorage.getItem(selectionKey);
+            if (id && /^[a-f0-9-]{36}$/.test(id)) loadHistory({ id });
+          } catch {}
           es = new EventSource('/events');
+          es.addEventListener('sync', e => {
+            const snapshot = JSON.parse(e.data);
+            if (snapshot.id) {
+              replayHistory(snapshot.id, snapshot.events, true);
+              refreshHistory();
+            } else if (busy.value && currentId.value) {
+              busy.value = false;
+              loadHistory({ id: currentId.value });
+              refreshHistory();
+            }
+          });
           es.onmessage = (e) => {
             try { handleEvent(JSON.parse(e.data)); }
             catch (err) { console.error('bad event', err); }
@@ -353,11 +424,18 @@
           }
         }
 
+        async function stopTask() {
+          try {
+            const res = await fetch('/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            if (!res.ok) throw new Error((await res.json()).error);
+          } catch (err) { pushMsg({ type: 'tool_result', name: 'STOP', ok: false, output: err.message, durationMs: 0 }); }
+        }
+
         async function onSubmit() {
           const task = taskInput.value.trim();
           if (!task || busy.value || choosingDirectory.value) return;
           busy.value = true;
-          messages.value = [];  // start a fresh run
+          selectionVersion++;
           status.value = 'idle';
           try {
             const res = await fetch('/run', {
@@ -365,10 +443,12 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 task,
+                sessionId: currentId.value ?? undefined,
                 workdir: workdirInput.value.trim() || undefined,
               }),
             });
-            if (!res.ok) {
+            if (res.ok) taskInput.value = '';
+            else {
               const err = await res.json().catch(() => ({}));
               pushMsg({ type: 'tool_result', name: 'FETCH', ok: false, output: err.error || String(res.status), durationMs: 0 });
               busy.value = false;
@@ -382,23 +462,33 @@
         }
 
         function newChat() {
+          if (busy.value) return;
+          selectHistory(null);
           messages.value = [];
           status.value = 'idle';
           currentStep.value = '';
           taskInput.value = '';
         }
 
-        function loadHistory(h) {
-          currentId.value = h.id;
-          // Reserved: would load conversation from backend once persistence exists.
+        async function loadHistory(h) {
+          if (busy.value || choosingDirectory.value) return;
+          const version = ++selectionVersion;
+          try {
+            const res = await fetch(`/history/${h.id}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error('无法读取历史记录');
+            const data = await res.json();
+            if (version === selectionVersion) replayHistory(h.id, data.events, false);
+          } catch (err) {
+            if (version === selectionVersion) pushMsg({ type: 'tool_result', name: 'HISTORY', ok: false, output: err.message, durationMs: 0 });
+          }
         }
 
         return {
           taskInput, workdirInput, busy, status, workdir, currentStep,
           choosingDirectory, directoryError, chooseDirectory, cancelDirectorySelection,
-          messages, currentId, history, examples, logEl,
+          messages, currentId, history, historyError, refreshHistory, examples, logEl,
           statusText, statusClass, lastIsDone,
-          onSubmit, newChat, loadHistory,
+          onSubmit, stopTask, newChat, loadHistory,
         };
       },
     }).mount('#app');

@@ -265,6 +265,18 @@ Web 页面中，工作目录旁的“选择文件夹”按钮可在本机 Window
 
 **所有 file 工具都做路径校验**：通过 `..` 或 workdir 之外的绝对路径逃逸会直接抛错。
 
+### Web 会话恢复
+
+在侧边栏选择历史记录后直接发送即可续聊。首次 `POST /run` 返回 `historyId`，后续请求传入 `{ task, sessionId: historyId }`。续聊固定使用原工作目录，切换目录请新建会话。
+
+服务把消息、工具参数和输出追加到项目的 `.swe-agent-history/<UUID>.jsonl`，可用 `SWE_AGENT_HISTORY_DIR` 修改位置。文件可能含敏感信息。服务从成功的 `update_plan` 恢复计划，缺失结果的调用标记为结果未知，不自动重试。浏览器仅保存最后选中的会话 ID。
+
+同一服务进程中，后台终端可跨轮使用。停止任务会关闭该会话的后台终端。服务重启后保留已记录的终端输出，无法重新连接旧进程的管道。前台命令各自启动独立 shell。
+
+单次请求使用 o200k 分词估算输入，包括系统提示和工具定义。超过 1,000,000 token 或模型返回上下文超限错误时提示新建会话，不压缩历史。运行 `npm run test:session` 可用本地模拟模型验证。
+
+### 终端使用
+
 启动开发服务器可调用 `terminal_exec({ command: "npm run dev", background: true })`，再用返回的 `session_id` 调用 `terminal_session`。提交交互回答时使用 `action: "write", input: "yes\n"`；发送 EOF 使用 `close_stdin: true`。每次读取只返回尚未读取的输出，输出按字符数截断并持续排空管道。前台命令会自动关闭标准输入。
 
 后台会话默认最长运行一小时，可用 `max_wait_ms` 调整；启动和读取最多等待 10 秒后返回，不会因此杀掉进程。每个注册表最多保留 16 个会话；已退出会话在下一次读取后移除，或保留五分钟。默认注册表之间的会话独立；应用结束使用 `await registry.dispose()` 清理后台进程，自定义注册表可使用 `createTerminalTools()` 返回的工具及 `dispose()`。会话使用普通管道，支持标准输入输出交互，不支持要求真实 TTY 的全屏应用。Windows 使用 `taskkill /T /F`、Unix 使用进程组信号清理子进程；主动脱离进程树的守护进程不在管理范围内。
@@ -368,7 +380,7 @@ TS 7 Native Preview 插件的语言服务器在搞鬼，认不到 `@types/node`�
 
 - **token 级流式**：后端用非流式 chat completions，UI 收到的是事件级流。如果要 token 级，加 `stream: true` + delta 事件
 - **子 agent / DAG**：单任务 plan-and-execute 够用
-- **持久化**：history 在内存里，需要 resume 自己接 `JsonHistoryStore`
+- **持久化**：Web 服务按会话保存 JSONL。直接调用 AgentLoop 时可通过 `initialHistory` 和 `initialPlan` 注入历史和计划。
 - **历史记录 UI**：左侧栏是 mock 占位，后端没存历史
 - **取消运行**：没有 `/stop` 端点，跑起来只能等结束
 
