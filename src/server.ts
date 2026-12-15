@@ -149,12 +149,6 @@ async function runAgent(task: string, workdir: string | undefined): Promise<void
 // ---------- HTTP routing ----------
 // ---------- HTTP 路由 ----------
 
-function setCors(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-}
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -211,6 +205,22 @@ const server = createServer(async (req, res) => {
     } catch {
       sendJson(res, 400, { error: '文件夹初始路径无效。' });
       return;
+  const address = req.socket.remoteAddress ?? '';
+  let trusted = false;
+  try {
+    const host = new URL(`http://${req.headers.host}`);
+    trusted = ['localhost', '127.0.0.1', '[::1]'].includes(host.hostname) &&
+      (!req.headers.origin || req.headers.origin === `http://${host.host}`) &&
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address);
+  } catch { /* reject malformed headers */ }
+  if (!trusted || req.headers['sec-fetch-site'] === 'cross-site') {
+    sendJson(res, 403, { error: 'Only local same-origin requests are allowed.' });
+    return;
+  }
+  if (req.method === 'POST' && !req.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+    sendJson(res, 415, { error: 'Content-Type must be application/json' });
+    return;
+  }
     }
     if (directoryPickerOpen) {
       sendJson(res, 409, { error: '文件夹选择窗口已打开，请先完成选择或取消。' });
@@ -234,7 +244,6 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
-  setCors(res);
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
     res.end();
@@ -330,7 +339,7 @@ const server = createServer(async (req, res) => {
   res.end('Not Found');
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`swe-agent web UI ready: http://localhost:${PORT}`);
   console.log(`  POST /run     start a task`);
   console.log(`  GET  /events  SSE stream of progress`);
